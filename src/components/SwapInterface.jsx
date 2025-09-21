@@ -1,33 +1,105 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { useChainId, useAccount } from 'wagmi'
 import { TokenSelector } from './TokenSelector'
 import { SlippageSlider } from './SlippageSlider'
 import { SwapForm } from './SwapForm'
 import { Settings, RotateCcw } from 'lucide-react'
+import { getTokensForChain, STABLECOIN_PAIRS } from '../config/tokens'
+import { useTokenBalances } from '../hooks/useTokenBalances'
+import { useExchangeRate } from '../hooks/useTokenPrices'
 
 export function SwapInterface() {
-  const [fromToken, setFromToken] = useState({ symbol: 'USDC', name: 'USD Coin', balance: '1,250.00' })
-  const [toToken, setToToken] = useState({ symbol: 'DAI', name: 'Dai Stablecoin', balance: '890.50' })
+  const chainId = useChainId()
+  const { address } = useAccount()
+  const { balances } = useTokenBalances(chainId)
+  
+  // Initialize with default tokens for current chain
+  const [fromToken, setFromToken] = useState(null)
+  const [toToken, setToToken] = useState(null)
   const [fromAmount, setFromAmount] = useState('')
   const [toAmount, setToAmount] = useState('')
   const [slippage, setSlippage] = useState(0.5)
   const [showSettings, setShowSettings] = useState(false)
 
+  // Get exchange rate between tokens
+  const { rate, loading: rateLoading } = useExchangeRate(
+    chainId, 
+    fromToken?.symbol, 
+    toToken?.symbol
+  )
+
+  // Initialize default tokens when chain changes
+  useEffect(() => {
+    if (chainId) {
+      const availableTokens = getTokensForChain(chainId)
+      const stablecoins = STABLECOIN_PAIRS[chainId] || []
+      
+      if (stablecoins.length >= 2) {
+        const defaultFrom = availableTokens[stablecoins[0]]
+        const defaultTo = availableTokens[stablecoins[1]]
+        
+        if (defaultFrom && defaultTo) {
+          setFromToken({
+            symbol: defaultFrom.symbol,
+            name: defaultFrom.name,
+            balance: balances[defaultFrom.symbol]?.balance || '0.000000',
+            address: defaultFrom.address
+          })
+          setToToken({
+            symbol: defaultTo.symbol,
+            name: defaultTo.name,
+            balance: balances[defaultTo.symbol]?.balance || '0.000000',
+            address: defaultTo.address
+          })
+        }
+      }
+    }
+  }, [chainId, balances])
+
+  // Update token balances when they change
+  useEffect(() => {
+    if (fromToken && balances[fromToken.symbol]) {
+      setFromToken(prev => ({
+        ...prev,
+        balance: balances[fromToken.symbol].balance
+      }))
+    }
+    if (toToken && balances[toToken.symbol]) {
+      setToToken(prev => ({
+        ...prev,
+        balance: balances[toToken.symbol].balance
+      }))
+    }
+  }, [balances, fromToken?.symbol, toToken?.symbol])
+
   const handleSwapTokens = () => {
+    const tempToken = fromToken
     setFromToken(toToken)
-    setToToken(fromToken)
+    setToToken(tempToken)
     setFromAmount(toAmount)
     setToAmount(fromAmount)
   }
 
   const handleFromAmountChange = (value) => {
     setFromAmount(value)
-    // Simulate exchange rate calculation
-    if (value) {
-      const rate = 0.9995 // Mock exchange rate
+    if (value && rate && !rateLoading) {
       setToAmount((parseFloat(value) * rate).toFixed(6))
     } else {
       setToAmount('')
     }
+  }
+
+  // Show loading state if tokens aren't initialized
+  if (!fromToken || !toToken) {
+    return (
+      <div className="py-6">
+        <div className="bg-surface rounded-xl shadow-card p-6 text-center">
+          <p className="text-text-secondary">
+            {!address ? 'Please connect your wallet to continue' : 'Loading tokens...'}
+          </p>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -58,20 +130,27 @@ export function SwapInterface() {
           onToTokenSelect={setToToken}
           onFromAmountChange={handleFromAmountChange}
           onSwapTokens={handleSwapTokens}
+          slippage={slippage}
         />
 
         <div className="mt-6 p-4 bg-gray-50 rounded-lg">
           <div className="flex justify-between text-sm mb-2">
             <span className="text-text-secondary">Exchange Rate</span>
-            <span className="text-text-primary">1 {fromToken.symbol} = 0.9995 {toToken.symbol}</span>
+            <span className="text-text-primary">
+              {rateLoading ? 'Loading...' : `1 ${fromToken.symbol} = ${rate.toFixed(6)} ${toToken.symbol}`}
+            </span>
           </div>
           <div className="flex justify-between text-sm mb-2">
             <span className="text-text-secondary">Slippage Tolerance</span>
             <span className="text-text-primary">{slippage}%</span>
           </div>
+          <div className="flex justify-between text-sm mb-2">
+            <span className="text-text-secondary">Network</span>
+            <span className="text-text-primary">{chainId === 1 ? 'Ethereum' : chainId === 8453 ? 'Base' : `Chain ${chainId}`}</span>
+          </div>
           <div className="flex justify-between text-sm">
-            <span className="text-text-secondary">Network Fee</span>
-            <span className="text-text-primary">~$2.50</span>
+            <span className="text-text-secondary">Est. Network Fee</span>
+            <span className="text-text-primary">{chainId === 8453 ? '~$0.01' : '~$5.00'}</span>
           </div>
         </div>
       </div>
