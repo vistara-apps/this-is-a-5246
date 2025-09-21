@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { useChainId } from 'wagmi'
 import { TokenSelector } from './TokenSelector'
 import { RotateCcw } from 'lucide-react'
 import { usePaymentContext } from '../hooks/usePaymentContext'
+import { useSwap } from '../hooks/useSwap'
 
 export function SwapForm({
   fromToken,
@@ -11,32 +13,53 @@ export function SwapForm({
   onFromTokenSelect,
   onToTokenSelect,
   onFromAmountChange,
-  onSwapTokens
+  onSwapTokens,
+  slippage = 0.5
 }) {
+  const chainId = useChainId()
   const [showFromSelector, setShowFromSelector] = useState(false)
   const [showToSelector, setShowToSelector] = useState(false)
   const { createSession } = usePaymentContext()
-  const [isSwapping, setIsSwapping] = useState(false)
+  
+  const { 
+    executeSwap, 
+    isSwapping, 
+    isConfirmed, 
+    swapError, 
+    txHash 
+  } = useSwap(chainId)
 
   const handleSwap = async () => {
     if (!fromAmount || parseFloat(fromAmount) <= 0) return
+    if (!fromToken || !toToken) return
     
     try {
-      setIsSwapping(true)
-      // Process payment for swap
+      // Process micropayment first
       await createSession()
       
-      // Simulate swap execution
-      await new Promise(resolve => setTimeout(resolve, 2000))
+      // Execute the actual on-chain swap
+      await executeSwap(
+        fromToken.symbol,
+        toToken.symbol,
+        fromAmount,
+        slippage
+      )
       
-      alert('Swap completed successfully!')
-      onFromAmountChange('')
+      if (txHash) {
+        alert(`Swap transaction submitted! Hash: ${txHash}`)
+      }
     } catch (error) {
       console.error('Swap failed:', error)
-      alert('Swap failed. Please try again.')
-    } finally {
-      setIsSwapping(false)
+      alert(`Swap failed: ${error.message}`)
     }
+  }
+
+  // Show success message when transaction is confirmed
+  if (isConfirmed) {
+    setTimeout(() => {
+      alert('Swap completed successfully!')
+      onFromAmountChange('')
+    }, 1000)
   }
 
   return (
@@ -105,8 +128,29 @@ export function SwapForm({
         disabled={!fromAmount || parseFloat(fromAmount) <= 0 || isSwapping}
         className="w-full bg-primary text-white font-medium py-4 rounded-lg hover:bg-blue-600 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
       >
-        {isSwapping ? 'Swapping...' : 'Swap Tokens'}
+        {isSwapping ? 'Swapping...' : isConfirmed ? 'Swap Confirmed!' : 'Swap Tokens'}
       </button>
+
+      {swapError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
+          <p className="text-sm text-red-600">{swapError}</p>
+        </div>
+      )}
+
+      {txHash && (
+        <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
+          <p className="text-sm text-blue-600">
+            Transaction: <a 
+              href={`${chainId === 1 ? 'https://etherscan.io' : 'https://basescan.org'}/tx/${txHash}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:no-underline"
+            >
+              {txHash.slice(0, 10)}...{txHash.slice(-8)}
+            </a>
+          </p>
+        </div>
+      )}
 
       {showFromSelector && (
         <TokenSelector
